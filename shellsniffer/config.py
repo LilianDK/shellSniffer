@@ -60,7 +60,10 @@ def _migrate_old_data_dir() -> None:
 
 
 def _load_token() -> str:
-    """Random token that clients not on localhost (e.g. WSL) must send. Created on first start."""
+    """Random token that clients not on localhost (WSL, or everyone if the server runs in Docker)
+    must send. Taken from SHELLSNIFFER_TOKEN if set, otherwise created on first start."""
+    if os.environ.get("SHELLSNIFFER_TOKEN", "").strip():
+        return os.environ["SHELLSNIFFER_TOKEN"].strip()
     if not TOKEN_PATH.exists():
         TOKEN_PATH.write_text(secrets.token_urlsafe(24))
     return TOKEN_PATH.read_text().strip()

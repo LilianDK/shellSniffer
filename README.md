@@ -64,6 +64,15 @@ bash start.sh              # terminal 1: the server (http://127.0.0.1:8765)
 bash install.sh            # terminal 2: hooks for bash and zsh – then open a new terminal
 ```
 
+**Docker** (server in a hardened container, instead of steps 1 and 3 – no Python needed):
+
+```powershell
+docker login dhi.io                              # once, with your free Docker account
+.\start-docker.ps1                               # Linux / macOS: bash start-docker.sh
+```
+
+The hooks are installed as usual. Details: [docs/docker.md](docs/docker.md).
+
 ---
 
 ## How it works
@@ -230,6 +239,8 @@ Atuin stays installed. Delete `~/.shellsniffer` (and `honeypot/`) to remove the 
 
 ```
 start.ps1 / start.sh         start the server (creates .venv on first run)
+start-docker.ps1 / .sh       start the server as a hardened Docker container
+Dockerfile, docker-compose.yml, docker/   the container image
 install.ps1 / install.sh     install / remove the shell hooks (and Atuin)
 hooks/                       the hooks: shellsniffer.ps1, shellsniffer.bash, shellsniffer.zsh
 shellsniffer/                the server (Python package) – app.py lists every module in its docstring
@@ -242,6 +253,8 @@ shellsniffer/                the server (Python package) – app.py lists every 
   …                          config, db, state, atuin, honeypot, timerange, ontology, redact
   static/                    web UI without a build step: index.html, css/, js/ (one file per area), logo.svg
 tests/smoke_test.py          end-to-end test with a built-in fake Ollama
+tests/docker_test.py         checks a built Docker image: access, capture, hardening
+sbom/, scripts/sbom.sh       software bill of materials of the Docker image (CycloneDX)
 docs/                        detailed documentation
 ```
 
@@ -265,6 +278,7 @@ How the pieces fit together – capture pipeline, data model, API, search and th
 ## Further documentation
 
 - [Installation](docs/installation.md) – Windows, WSL, Git Bash, Linux in detail
+- [Docker](docs/docker.md) – the server as a hardened container
 - [Ollama setup](docs/ollama.md) – choosing models, documentation language
 - [User guide](docs/user-guide.md) – every view and control
 - [Configuration](docs/configuration.md) – all environment variables and script options

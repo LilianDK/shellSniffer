@@ -14,6 +14,7 @@ shellSniffer is configured with environment variables. Set them before starting 
 | `SHELLSNIFFER_EMBED_PER_SEARCH` | `200` | how many commands without a vector are embedded per shroom search |
 | `SHELLSNIFFER_DOC_LANGUAGE` | `English` | language of titles, summaries and new topic names, e.g. `German` |
 | `SHELLSNIFFER_DIR` | `~/.shellsniffer` | data folder (database, token, output buffers). Data from an old `~/.joshi` folder is only taken over into the default folder |
+| `SHELLSNIFFER_TOKEN` | content of `<data folder>/token` | access token for clients not on localhost |
 | `SHELLSNIFFER_ATUIN` | `1` | initial mode on the very first start: `0` = without Atuin. Afterwards the **With Atuin / Without Atuin** switch in the UI decides |
 | `SHELLSNIFFER_HONEYPOT` | `0` | initial state of the **Honeypot log** switch (`1` = on; only active without Atuin) |
 | `SHELLSNIFFER_HONEYPOT_DIR` | `<shellSniffer folder>/honeypot` | folder for the honeypot logs |
@@ -60,7 +61,12 @@ Environment=SHELLSNIFFER_OLLAMA_MODEL=qwen2.5:7b
 | `install.sh` | `--no-atuin` | set up hooks without Atuin |
 | `install.sh` | `--service` | install a systemd user service for the server |
 | `install.sh` | `--uninstall` | remove all shellSniffer lines and the service |
+| `start-docker.ps1` / `.sh` | `-ImportData` / `--import-data` | copy the existing database into the container's volume |
+| `start-docker.ps1` / `.sh` | `-NoBrowser` / `--no-browser` | do not open the browser |
+| `start-docker.ps1` | `-Wsl` | also listen for WSL (all interfaces, token required) |
+
+The Docker container has its own settings file, `.env`: see [Docker](docker.md).
 
 ## Security
 
-The server accepts requests from localhost without authentication. All other clients (for example WSL shells) must send the token from `~/.shellsniffer/token` in the `X-ShellSniffer-Token` header or as `?token=`. The token is created on the first start. Do not expose port 8765 beyond your own machine.
+The server accepts requests from localhost without authentication. All other clients (for example WSL shells) must send the token from `~/.shellsniffer/token` in the `X-ShellSniffer-Token` header or as `?token=`. A browser signs in by opening `/?token=...` once; the token is then kept in a cookie. The token is created on the first start. Do not expose port 8765 beyond your own machine.

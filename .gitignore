@@ -21,3 +21,6 @@ ps-transcript-*.txt
 .DS_Store
 Thumbs.db
 honeypot/
+
+# Docker settings with the access token
+.env
