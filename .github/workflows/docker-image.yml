@@ -1,0 +1,111 @@
+# Builds the Docker image (linux/amd64), starts it and checks access, capture and hardening, then pushes it to
+# Docker Hub as <version from shellsniffer/__init__.py> and latest.
+#
+# - Pull request: build and check only, nothing is pushed. Skipped for pull requests from forks:
+#   the base images (Docker Hardened Images, dhi.io) need a login and forks get no secrets.
+# - Push to Docker Hub: Actions -> "Docker image" -> "Run workflow" (branch main).
+#   An existing version tag is not overwritten unless "overwrite" is ticked.
+# - Both need the repository secret DOCKERHUB_TOKEN (Docker Hub access token of schiggyldk with
+#   write access). It is also the login for dhi.io.
+name: Docker image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - requirements.txt
+      - shellsniffer/**
+      - docker/**
+      - scripts/sbom.sh
+      - tests/docker_test.py
+      - .github/workflows/docker-image.yml
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: Overwrite the version tag if it already exists on Docker Hub
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: docker.io/schiggyldk/shellsniffer
+  DOCKERHUB_USER: schiggyldk
+
+jobs:
+  image:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from shellsniffer/__init__.py
+        id: version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' shellsniffer/__init__.py | head -n 1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Log in to dhi.io (base images)
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          test -n "$DOCKERHUB_TOKEN" || { echo "Secret DOCKERHUB_TOKEN is missing"; exit 1; }
+          echo "$DOCKERHUB_TOKEN" | docker login dhi.io -u "$DOCKERHUB_USER" --password-stdin
+
+      - name: Build (linux/amd64)
+        run: docker build --platform linux/amd64 -t "$IMAGE:${{ steps.version.outputs.version }}" .
+
+      - name: Start the image and check access, capture and hardening
+        run: python3 tests/docker_test.py "$IMAGE:${{ steps.version.outputs.version }}"
+
+      - name: Check docker-compose.yml
+        env:
+          SHELLSNIFFER_TOKEN: ci
+        run: docker compose --profile ollama config --quiet
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: SBOM
+        run: sh scripts/sbom.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ steps.version.outputs.version }}
+          path: sbom/shellsniffer.cdx.json
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          test -n "$DOCKERHUB_TOKEN" || { echo "Secret DOCKERHUB_TOKEN is missing"; exit 1; }
+          echo "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USER" --password-stdin
+
+      - name: Push to Docker Hub
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.version.outputs.version }}
+          OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Push only from main (this run: $GITHUB_REF)"; exit 1
+          fi
+          if docker manifest inspect "$IMAGE:$TAG" > /dev/null 2>&1 && [ "$OVERWRITE" != "true" ]; then
+            echo "$IMAGE:$TAG already exists. Raise the version or tick overwrite."; exit 1
+          fi
+          docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+          echo "Pushed $IMAGE:$TAG and latest" >> "$GITHUB_STEP_SUMMARY"

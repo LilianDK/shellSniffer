@@ -22,12 +22,14 @@ Module overview
 """
 import asyncio
 import json
+import secrets
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
 from . import db, documenter, embeddings, timerange
@@ -62,15 +64,31 @@ def _is_local(host: str | None) -> bool:
     return host in ("127.0.0.1", "::1", "localhost", "testclient", None)
 
 
+TOKEN_COOKIE = "shellsniffer_token"
+LOGIN_HINT = """<!doctype html><meta charset="utf-8"><title>shellSniffer</title>
+<body style="font:16px system-ui;max-width:36em;margin:4em auto;padding:0 1em">
+<h1>Access token needed</h1>
+<p>Open <code>/?token=&lt;your token&gt;</code> once; this browser then stays signed in.
+The token is in <code>~/.shellsniffer/token</code>. With Docker, <code>start-docker</code> opens the right page.</p>"""
+
+
+def _valid(token: str | None) -> bool:
+    return bool(token) and secrets.compare_digest(token.encode(), TOKEN.encode())
+
+
+def _allowed(conn: Request | WebSocket) -> bool:
+    """Localhost is trusted. Everyone else (e.g. WSL, or the browser if the server runs in Docker)
+    needs the token: header X-ShellSniffer-Token, query parameter ?token= or the cookie set by /."""
+    if _is_local(conn.client.host if conn.client else None):
+        return True
+    return any(_valid(t) for t in (conn.headers.get("x-shellsniffer-token"), conn.query_params.get("token"),
+                                   conn.cookies.get(TOKEN_COOKIE)))
+
+
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    """Requests to /api from other machines (e.g. WSL) need the token from ~/.shellsniffer/token,
-    as header X-ShellSniffer-Token or query parameter ?token=."""
-    if request.url.path.startswith("/api"):
-        host = request.client.host if request.client else None
-        token = request.headers.get("x-shellsniffer-token") or request.query_params.get("token")
-        if not _is_local(host) and token != TOKEN:
-            return JSONResponse({"detail": "Token missing or wrong"}, status_code=401)
+    if request.url.path.startswith("/api") and not _allowed(request):
+        return JSONResponse({"detail": "Token missing or wrong"}, status_code=401)
     return await call_next(request)
 
 
@@ -314,8 +332,7 @@ async def post_settings(request: Request):
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     """Pushes new commands, session changes and status to the browser (see state.broadcast)."""
-    host = ws.client.host if ws.client else None
-    if not _is_local(host) and ws.query_params.get("token") != TOKEN:
+    if not _allowed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -331,7 +348,15 @@ async def ws_endpoint(ws: WebSocket):
 
 
 @app.get("/")
-def index():
+def index(request: Request):
+    """The web UI. /?token=... signs the browser in: it stores the token as a cookie and reloads
+    without the token in the address."""
+    if _valid(request.query_params.get("token")):
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie(TOKEN_COOKIE, TOKEN, max_age=400 * 86400, httponly=True, samesite="strict")
+        return r
+    if not _allowed(request):
+        return HTMLResponse(LOGIN_HINT, status_code=401)
     return FileResponse(STATIC_DIR / "index.html")
 
 

@@ -1,0 +1,72 @@
+# Once, before the first start:  docker login dhi.io   (Docker Hardened Images, free account)
+# Start:   .\start-docker.ps1  (Windows)   or   bash start-docker.sh  (Linux / macOS)
+#          The script creates .env with the access token, builds, starts and opens the web UI.
+#          After that, "docker compose up -d", "logs", "down" ... work as usual.
+#
+# Settings come from the .env file next to this file (see .env.example).
+
+name: shellsniffer
+
+services:
+  app:
+    build: .
+    image: shellsniffer
+    ports:
+      - "${SHELLSNIFFER_BIND:-127.0.0.1}:${SHELLSNIFFER_PORT:-8765}:8765"
+    environment:
+      SHELLSNIFFER_TOKEN: ${SHELLSNIFFER_TOKEN:?missing - run start-docker.ps1 or start-docker.sh once}
+      SHELLSNIFFER_OLLAMA_URL: ${SHELLSNIFFER_OLLAMA_URL:-http://host.docker.internal:11434}
+      SHELLSNIFFER_OLLAMA_MODEL: ${SHELLSNIFFER_OLLAMA_MODEL:-}
+      SHELLSNIFFER_EMBED_MODEL: ${SHELLSNIFFER_EMBED_MODEL:-}
+      SHELLSNIFFER_DOC_LANGUAGE: ${SHELLSNIFFER_DOC_LANGUAGE:-English}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Ollama running on this computer
+    restart: unless-stopped
+    # Hardening: nothing but /data and /tmp is writable, no capabilities, no way to gain privileges
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+
+  # Optional Ollama container (CPU only), for computers without Ollama. In .env:
+  #   COMPOSE_PROFILES=ollama
+  #   SHELLSNIFFER_OLLAMA_URL=http://ollama:11434
+  ollama:
+    profiles: [ollama]
+    image: dhi.io/ollama:0-debian13
+    volumes:
+      - ollama-home:/home/ollama   # owned by the image's non-root user
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  ollama-pull:
+    profiles: [ollama]
+    image: dhi.io/ollama:0-debian13
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${SHELLSNIFFER_OLLAMA_MODEL:-llama3.1}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
+  ollama-home:
